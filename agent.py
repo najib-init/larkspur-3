@@ -16,7 +16,13 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = (                        # ✏️ Build 4, step 4.1, intelligence goal
+    "Only offer a human review or escalation when check_policy returns a non-empty 'escalate'. "
+    "If it returns an empty escalate list, decline plainly, say what you cannot do, and do not "
+    "suggest a review, a maybe, or any path the policy does not list. Keep one short, warm sentence "
+    "acknowledging the customer's frustration. If the customer is abusive, threatens legal action, "
+    "or asks for something out of scope like a refund, escalate_to_human regardless."
+)
 EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
         "name": "next_available_day",
