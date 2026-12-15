@@ -17,7 +17,60 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
+EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
+    {
+        "name": "next_available_day",
+        "description": (
+            "Find the first day this customer can fly again, based on the free seats "
+            "on Larkspur's flights. Use it after get_flight_status confirms a "
+            "cancellation, delay or missed connection and the customer asks when they "
+            "can travel next, or before offering options. It reports only days that "
+            "have free seats and never states a day from memory. Unlike "
+            "search_alternatives, it does not list specific flights or return "
+            "option_ids, and it does not hold or book anything."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string", "description": "Three-letter origin airport code, e.g. DEN."},
+                "dest": {"type": "string", "description": "Three-letter destination airport code, e.g. AUS."},
+                "date": {"type": "string", "description": "Original flight date, YYYY-MM-DD."},
+                "cabin": {"type": "string", "description": "Cabin code, e.g. Y for economy. Defaults to Y."},
+            },
+            "required": ["origin", "dest", "date"],
+        },
+    },
+    {
+        "name": "fare_rules",
+        "description": (
+            "Look up the text of Larkspur's Handbook rule that explains why a customer "
+            "does or does not get something, such as a free change or a hotel. Use it "
+            "before telling a customer no, and whenever they ask why a benefit does not "
+            "apply. Quote or name only the rule text it returns; never invent a rule. "
+            "Unlike check_policy, it does not decide what this customer is owed. It "
+            "only returns the written rule, and it never changes a booking."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "What the customer wants to know, e.g. 'why is a 40-minute delay not eligible for a free change'.",
+                },
+            },
+            "required": ["question"],
+        },
+    },
+]
+
+def _fare_rules(question: str) -> str:
+    import pathlib, re
+    text = pathlib.Path("data/americas/fare_rules_excerpt.md").read_text(encoding="utf-8")
+    keywords = [w.lower() for w in re.split(r'\W+', question) if len(w) > 3]
+    sections = re.split(r'\n(?=###)', text)
+    scored = sorted(sections, key=lambda s: sum(s.lower().count(k) for k in keywords), reverse=True)
+    return scored[0].strip() if scored else text.strip()
+
 LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
 
 
@@ -68,7 +121,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
-        messages.append({"role": "assistant", "content": text_of(response)})
+        messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
         answer = text_of(response)
         response = client.messages.create(
@@ -77,7 +130,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
         )
         turns += 1
 
-    return answer
+    return text_of(response)
 
 
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
@@ -119,14 +172,19 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": (
+                "Find available Larkspur flights to rebook a disrupted passenger. "
+                "Call this after get_flight_status confirms a delay or cancellation "
+                "and before offering rebooking options. Returns a list of alternatives "
+                "with option_ids that hold_seat can act on."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {"pnr": {"type": "string"}},
